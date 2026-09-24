@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/VaibhavBhagat665/Distributed-In-Memory-KV-Store/engine"
-	"github.com/VaibhavBhagat665/Distributed-In-Memory-KV-Store/raft"
 	"github.com/VaibhavBhagat665/Distributed-In-Memory-KV-Store/sharding"
 )
 
@@ -92,7 +91,11 @@ func (sks *ShardedKVServer) Start() error {
 		}
 
 		// Create KV engine for this shard
-		sks.engines[shardID] = engine.New()
+		eng, err := engine.New(4, 1024*1024*1024) // 4 threads, 1GB
+		if err != nil {
+			return fmt.Errorf("failed to create engine for shard %d: %w", shardID, err)
+		}
+		sks.engines[shardID] = eng
 
 		// Start apply loop for this shard
 		go sks.applyLoop(shardID)
@@ -224,8 +227,8 @@ func (sks *ShardedKVServer) handleGET(conn net.Conn, parts []string) {
 		return
 	}
 
-	value := eng.Get(key)
-	if value == "" {
+	value, err := eng.Get(key)
+	if err != nil {
 		conn.Write([]byte("$-1\r\n")) // Null bulk string
 		return
 	}
@@ -282,10 +285,7 @@ func (sks *ShardedKVServer) applyLoop(shardID sharding.ShardID) {
 	eng := sks.engines[shardID]
 
 	for msg := range applyCh {
-		if !msg.CommandValid {
-			continue
-		}
-
+		// All messages from Raft are valid commands
 		// Parse command
 		command := string(msg.Command)
 		parts := strings.Fields(command)
