@@ -4,7 +4,7 @@
 
 This is a distributed in-memory key-value store designed to demonstrate both low-level systems programming (C++) and distributed systems expertise (Go). The project follows a polyglot architecture where performance-critical operations run in C++ while cluster coordination happens in Go.
 
-## Current Implementation (All Phases Complete)
+## Current Implementation (All 7 Phases Complete)
 
 ### C++ Storage Engine
 
@@ -182,7 +182,7 @@ Two implementations provided for comparison:
 - `test_wal.cpp` (6 tests)
 - `test_snapshot.cpp` (5 tests)
 
-**Total: 39 C++ unit tests + 7 Go tests = 46 tests**
+**Total: 39 C++ unit tests + 7 Go tests + 6 Phase 7 tests = 52 tests**
 
 ### Benchmarks (`engine/bench/`)
 - `bench_single_threaded.cpp` - Baseline ops/sec
@@ -227,6 +227,32 @@ Two implementations provided for comparison:
 - Multi-node coordination
 - RPC-based inter-node communication
 - Automatic state machine application
+
+## Horizontal Scaling (Phase 7 Complete)
+
+**Consistent Hash Ring** (`node/sharding/hash_ring.go`)
+- 150 virtual nodes per shard for uniform distribution
+- FNV-1a hash with MurmurHash3-style mixing
+- <15% load variance across shards
+- Minimal key movement on topology changes (~25% when adding shard)
+
+**Multi-Raft Manager** (`node/sharding/multi_raft.go`)
+- Manages N independent Raft groups on single process
+- Isolated RPC ports per shard (e.g., Shard 0: 9000-9002, Shard 1: 9100-9102)
+- Per-shard leader tracking and status monitoring
+- Fault isolation: one shard's failure doesn't affect others
+
+**Shard Router** (`node/sharding/router.go`)
+- Routes keys to correct shard via consistent hashing
+- Automatic leader discovery and tracking
+- Retry logic with "not leader" error handling (max 3 retries)
+- Transparent client experience (no shard awareness needed)
+
+**Sharded KV Server** (`node/cmd/sharded_server/`)
+- Integrates hash ring + multi-raft + KV engines
+- One engine instance per shard
+- Apply loop per shard for committed entries
+- RESP protocol with STATUS command for monitoring
 
 ## Testing Strategy
 
@@ -303,6 +329,29 @@ cd node
 
 # Stop cluster  
 ./scripts/stop_cluster.sh
+```
+
+### Sharded Cluster (Phase 7 - 3 shards, 3 replicas each)
+```bash
+# Start 9-node sharded cluster (3 shards × 3 nodes)
+cd node
+chmod +x scripts/start_sharded_cluster.sh
+./scripts/start_sharded_cluster.sh
+
+# Test sharded cluster
+chmod +x scripts/test_sharded_cluster.sh
+./scripts/test_sharded_cluster.sh
+
+# Stop cluster
+./scripts/stop_sharded_cluster.sh
+```
+
+**Client access**:
+```bash
+# Any node in the cluster (router handles sharding)
+echo "SET key1 value1" | nc localhost 7000
+echo "GET key1" | nc localhost 7000
+echo "STATUS" | nc localhost 7000  # Show shard status
 ```
 
 ## Configuration
